@@ -58,7 +58,7 @@ where $B(\alpha, \beta) = \frac{\Gamma(\alpha)\Gamma(\beta)}{\Gamma(\alpha+\beta
 
 ### 2. Delta Prior (Point Mass / Improper)
 
-Models fixed hypotheses where the coin bias is known exactly. These correspond to improper priors (point masses) but are valid within a mixture framework.
+Models hypotheses in which the coin's bias is deemed to be exactly $p_0$. These correspond to improper priors (point masses) but are valid within a mixture framework.
 
 **Prior:** $p = p_0$ with probability 1
 

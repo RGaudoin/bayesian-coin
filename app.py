@@ -131,7 +131,7 @@ the mixture update simply sets its weight to zero, excluding it from further inf
 
 ### 2. Delta Prior (Point Mass)
 
-Models fixed hypotheses where the coin bias is known exactly.
+Models hypotheses in which the coin's bias is deemed to be exactly p₀.
 
 **Key insight:** Unlike Beta priors, Delta priors **do not update their parameters**.
 The value p₀ represents a firm belief that the probability IS exactly that value, regardless of evidence.

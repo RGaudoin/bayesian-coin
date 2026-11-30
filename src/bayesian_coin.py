@@ -155,7 +155,7 @@ class DeltaPrior(Prior):
     """
     Delta (point mass) prior for fixed coin bias hypotheses.
 
-    Models deterministic coins with known bias (e.g., always heads p=1,
+    Models coins deemed to have a fixed bias (e.g., always heads p=1,
     always tails p=0, or fair p=0.5). The prior has zero variance.
 
     Attributes:
