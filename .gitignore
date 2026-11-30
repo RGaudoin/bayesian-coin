@@ -18,3 +18,6 @@ venv/
 # Claude Code instructions (local, not for repo)
 CLAUDE.md
 .claude/
+
+# Web-port decisions log (local working notes)
+WEB_PORT.md

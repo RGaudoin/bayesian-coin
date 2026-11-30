@@ -287,16 +287,27 @@ class CompoundPrior(Prior):
             'logweights': params['logweights'],
             'priors': params['priors'],
         }
-        self._params['is_zero'] = is_zero(self._params['priors'])
+        # A zero prior weight excludes a hypothesis from the start, just like one ruled out by
+        # evidence. Without this, a sub-mixture whose weights are all zero normalises 0/0 (NaN).
+        self._excluded = np.isneginf(self._params['logweights'])
+        self._params['is_zero'] = is_zero(self._params['priors']) | self._excluded
+        self.is_zero = all(self._params['is_zero'])
 
         self._params_start = {**self._params}
+
+        if self.is_zero:
+            # Nothing to normalise; a parent mixture excludes this one via is_zero.
+            self._set_impossible()
+            return
 
         self._update_weights()  # normalise
         self._params_start['logweights'] = self._params['logweights']  # copy across
         self._update_weights()  # lognorm should be zero now
         assert self.lognorm == 0.0
 
-        self.is_zero = all(self._params['is_zero'])
+    def _set_impossible(self):
+        self._params['logweights'] = np.full(len(self._params['priors']), -np.inf)
+        self.lognorm = -np.inf
 
     def sample(self, size=1):
         """Sample from the mixture by first selecting a prior, then sampling from it."""
@@ -372,10 +383,13 @@ class CompoundPrior(Prior):
             prior.update(evidence)
 
         # Check for newly impossible priors
-        self._params['is_zero'] = is_zero(self._params['priors'])
+        self._params['is_zero'] = is_zero(self._params['priors']) | self._excluded
         self.is_zero = all(self._params['is_zero'])
 
-        if not self.is_zero:
+        if self.is_zero:
+            # Evidence has ruled out every remaining hypothesis; callers must check is_zero.
+            self._set_impossible()
+        else:
             self._update_weights()
 
     def reweight(self):

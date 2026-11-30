@@ -62,7 +62,9 @@ Models fixed hypotheses where the coin bias is known exactly. These correspond t
 
 **Prior:** $p = p_0$ with probability 1
 
-**Key insight:** Unlike Beta priors, Delta priors **do not update their parameters**. The value $p_0$ represents a firm belief that the probability IS exactly that value, regardless of evidence. What changes is only the **likelihood** (lognorm), which affects the prior's weight in a mixture.
+**Key insight:** a Delta prior is a **fixed belief**: $p_0$ is held to be *exactly* the coin's probability, whatever the evidence. Unlike a Beta prior, its parameters never update. On its own that looks absurd for a Bayesian—a belief that no evidence can move. For $0 < p_0 < 1$ every sequence of flips is compatible with it, so a lone Delta prior simply never changes. (Only $p_0 = 0$ or $1$ can be refuted outright, by a single contrary flip.)
+
+Inside a mixture it makes perfect sense. The evidence moves the Delta prior's **weight** instead, through its likelihood (lognorm): up when the data fit $p_0$ better than the alternatives, down when they fit worse, and to exactly zero when $p_0 = 0$ or $1$ is contradicted. This holds wherever the alternatives sit in the hierarchy. So fixed-belief hypotheses such as "this coin is fair" or "this coin is two-headed" are legitimate priors after all, and not to be dismissed as absurd: they just have to compete with alternatives.
 
 **Log-Likelihood (after observing k heads, m tails):**
 $$\ln P(D | p_0) = k \ln(p_0) + m \ln(1 - p_0)$$

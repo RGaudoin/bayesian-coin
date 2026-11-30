@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Python vs JS check</title>
+<!-- Open directly (file://) or via a local server; regenerate reference.js with make_reference.py -->
+<pre id="out">running…</pre>
+<script src="../docs/bayesian.js"></script>
+<script src="reference.js"></script>
+<script src="compare.js"></script>
+<script>
+  document.getElementById('out').textContent = compareAll(REFERENCE).join('\n');
+</script>

@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bayesian Coin Inference Explorer</title>
+<meta name="description" content="Hierarchical Bayesian priors for a coin, updated flip by flip, in the browser.">
+<!-- Pinned so a Plotly release can never change the page under us -->
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+<style>
+  :root {
+    --bg: #f5f6fa; --panel: #ecf0f1; --card: #fff; --ink: #2c3e50; --muted: #7f8c8d;
+    --line: #bdc3c7; --root: #3498db; --branch: #e74c3c; --run: #27ae60; --error: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; } /* otherwise .sim's display:grid beats the attribute */
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: Arial, sans-serif; }
+  h1 { text-align: center; margin: 20px 16px; font-size: clamp(1.4rem, 4vw, 2rem); }
+  h3 { color: #34495e; margin: 0 0 12px; }
+  .tabs { display: flex; justify-content: center; border-bottom: 1px solid #d6d6d6; margin: 0 16px; }
+  .tabs button {
+    flex: 0 1 220px; padding: 12px; border: 1px solid #d6d6d6; border-bottom: none;
+    background: #f9f9f9; cursor: pointer; font-size: 1rem; color: var(--ink);
+  }
+  .tabs button[aria-selected="true"] { background: var(--card); border-top: 2px solid var(--root); }
+  .sim { display: grid; grid-template-columns: minmax(260px, 25%) 1fr; gap: 20px; padding: 20px; }
+  .controls { background: var(--panel); border-radius: 10px; padding: 20px; }
+  label { display: block; margin-bottom: 4px; }
+  input[type=text] { width: 100%; padding: 6px; margin-bottom: 10px; font-size: 1rem; }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .row > div { flex: 1; }
+  .btn {
+    width: 100%; padding: 10px; margin: 6px 0 16px; border: none; border-radius: 5px;
+    color: #fff; font-size: 1rem; cursor: pointer;
+  }
+  #reset-btn { background: var(--branch); }
+  #run-btn { background: var(--run); }
+  #run-btn:disabled { background: var(--line); cursor: not-allowed; }
+  hr { border: none; border-top: 1px solid var(--line); margin: 16px 0; }
+  .note { color: var(--branch); font-size: 0.9rem; margin: -8px 0 12px; }
+  .error { color: var(--error); font-weight: bold; }
+  .hint { color: var(--muted); font-style: italic; }
+  #current-stats p { margin: 6px 0; }
+  .plot { background: var(--card); margin-bottom: 12px; min-width: 0; }
+
+  /* Hierarchy diagram: nested lists drawn as a tree */
+  .tree { background: var(--card); border: 1px solid #ddd; border-radius: 5px; padding: 10px;
+          margin-bottom: 15px; overflow-x: auto; }
+  .tree ul { display: flex; justify-content: center; list-style: none; margin: 0; padding: 14px 0 0;
+             position: relative; }
+  .tree > ul { padding-top: 0; }
+  .tree li { position: relative; padding: 14px 3px 0; text-align: center; }
+  .tree > ul > li { padding-top: 0; }
+  /* connectors: horizontal bar above siblings, vertical stub into each node */
+  .tree li::before, .tree li::after {
+    content: ""; position: absolute; top: 0; height: 14px; border-top: 1px solid var(--muted);
+    width: 50%;
+  }
+  .tree li::before { right: 50%; }
+  .tree li::after { left: 50%; border-left: 1px solid var(--muted); }
+  .tree li:first-child::before, .tree li:last-child::after { border-top: none; }
+  .tree li:only-child::before, .tree li:only-child::after { display: none; }
+  .tree > ul > li::before, .tree > ul > li::after { display: none; }
+  .tree ul ul::before {
+    content: ""; position: absolute; top: 0; left: 50%; height: 14px; border-left: 1px solid var(--muted);
+  }
+  .node { display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 11px; white-space: nowrap; }
+  .node.root { background: var(--root); color: #fff; font-weight: bold; }
+  .node.branch { background: var(--branch); color: #fff; }
+  .node.leaf { background: var(--panel); border: 1px solid var(--line); }
+
+  .theory { max-width: 900px; margin: 20px auto; background: var(--card); border-radius: 10px;
+            padding: 20px; line-height: 1.5; }
+  .theory blockquote { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--line); }
+  .theory pre { background: #f6f8fa; padding: 12px; overflow-x: auto; }
+  .theory table { border-collapse: collapse; margin: 8px 0; display: block; overflow-x: auto; }
+  .theory th, .theory td { border: 1px solid #ddd; padding: 6px 10px; text-align: left; }
+  footer { text-align: center; color: var(--muted); font-size: 0.85rem; padding: 0 16px 20px; }
+  footer a { color: inherit; }
+
+  @media (max-width: 800px) {
+    .sim { grid-template-columns: 1fr; padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<h1>Bayesian Coin Inference Explorer</h1>
+
+<nav class="tabs" role="tablist">
+  <button role="tab" aria-selected="true" data-tab="simulation">Simulation</button>
+  <button role="tab" aria-selected="false" data-tab="background">Background</button>
+  <button role="tab" aria-selected="false" data-tab="theory">Theory</button>
+</nav>
+
+<section id="simulation" class="sim" data-panel>
+  <div class="controls">
+    <h3>Prior Configuration</h3>
+    <label for="p-0">P(always tails) weight:</label>
+    <input type="text" id="p-0" value="1" inputmode="decimal" data-prior>
+    <label for="p-1">P(always heads) weight:</label>
+    <input type="text" id="p-1" value="1" inputmode="decimal" data-prior>
+    <label for="p-fair">P(fair coin) weight:</label>
+    <input type="text" id="p-fair" value="1000000" inputmode="decimal" data-prior>
+    <label for="p-noninf">P(unknown bias) weight:</label>
+    <input type="text" id="p-noninf" value="0.001" inputmode="decimal" data-prior>
+    <label>Beta prior parameters (for unknown bias):</label>
+    <div class="row">
+      <div><label for="beta-alpha" style="font-size:12px">α:</label>
+        <input type="text" id="beta-alpha" value="0.5" inputmode="decimal" data-prior></div>
+      <div><label for="beta-beta" style="font-size:12px">β:</label>
+        <input type="text" id="beta-beta" value="0.5" inputmode="decimal" data-prior></div>
+    </div>
+    <label><input type="checkbox" id="combine" checked data-prior> Combine one-sided priors</label>
+    <button class="btn" id="reset-btn">Reset / Initialise</button>
+    <p class="note" id="prior-note" hidden>Prior changed: press Reset to apply.</p>
+
+    <hr>
+    <h3>Simulation Controls</h3>
+    <div class="tree" id="hierarchy"></div>
+    <label for="true-prob">True coin probability:</label>
+    <div class="row">
+      <div><input type="range" id="true-prob-slider" min="0" max="1" step="0.05" value="0.5" style="width:100%"></div>
+      <input type="text" id="true-prob" value="0.5" inputmode="decimal" style="width:70px;margin:0;text-align:center">
+    </div>
+    <label for="n-steps" style="margin-top:12px">Number of steps:</label>
+    <input type="text" id="n-steps" value="100" inputmode="numeric">
+    <button class="btn" id="run-btn">Run Steps</button>
+    <p class="error" id="run-error" hidden></p>
+
+    <hr>
+    <h3>Display Options</h3>
+    <label><input type="radio" name="scale" value="log" checked> Log-weights</label>
+    <label><input type="radio" name="scale" value="prob"> Probabilities</label>
+
+    <hr>
+    <div id="current-stats"></div>
+  </div>
+
+  <div>
+    <div class="plot" id="weights-plot" style="height:400px"></div>
+    <div class="plot" id="stats-plot" style="height:300px"></div>
+    <div class="plot" id="flips-plot" style="height:250px"></div>
+  </div>
+</section>
+
+<section id="background" class="theory" data-panel hidden>
+  <h2>How this started</h2>
+  <p><em>(Disclaimer: no rocket science here.)</em></p>
+  <p>Some time ago I had a bit too much time on my hands and was doodling in a notebook: how do Bayesian
+  beliefs about a coin change as it is flipped? In particular for a coin that <em>looks</em> two-headed but
+  isn't: a run of heads, followed by ordinary random flips. Ten heads in a row happens in roughly 1 in 1,000
+  attempts; twenty in a row will be seen by about one in a million people who try. Rare, but there will
+  always be lottery winners.</p>
+
+  <h3>First attempt: a non-informative prior</h3>
+  <p>An unknown coin, so why not the Jeffreys prior, Beta(0.5, 0.5)? After the run of heads the posterior is
+  a broad distribution skewed towards heads, and it stays oddly biased through the random flips that follow.
+  Nobody actually believes that about a coin they found on the road.</p>
+
+  <h3>Second attempt: a very informative prior</h3>
+  <p>Surely the coin is fair unless the evidence is overwhelming, so try Beta(10⁶, 10⁶): a million
+  pseudo-counts each way, to say a biased coin is less likely than one in a million. Still odd:</p>
+  <ul>
+    <li>The narrow peak now sits slightly off centre. Who, in that situation, believes the coin's most likely
+    p is something like 0.4999?</li>
+    <li>p = 1 never gains any probability, however long the run of heads, so I could never come to believe
+    the coin is two-headed.</li>
+  </ul>
+
+  <h3>So conjugate priors don't make sense?</h3>
+  <p>Shocking at first, until one remembers that we mostly choose them for convenience, not because they
+  describe what we believe.</p>
+
+  <h3>What do I actually believe?</h3>
+  <ul>
+    <li>Very likely a fair coin, and the run is just a rare fluke.</li>
+    <li>Possibly a two-headed coin, but that must be one in a million or less.</li>
+    <li>A genuinely biased coin with unknown p is possible in theory, but really unlikely.</li>
+  </ul>
+
+  <h3>The model</h3>
+  <p>That prior is simply a mixture: conjugate Beta priors averaged with delta priors, where a delta prior is
+  just the limit of a Beta prior with infinitely many pseudo-counts. Each sub-prior updates as usual and the
+  mixture weights follow from Bayes' rule; the maths falls out in a few lines (see the Theory tab). Why does
+  nobody tell one this? Perhaps because Bayesian coins are “too simple and obvious”, so the topic is always
+  skipped, and then forgotten.</p>
+  <p>A nice bonus: priors that look absurd on their own, such as a fixed belief in p = 1, work perfectly
+  inside a mixture. If I see tails, that prior cannot update, but its weight drops to zero and rules it
+  out.</p>
+  <p>One should never think something is too simple to deserve a second look. It doesn't always have to be
+  rocket science.</p>
+
+  <h3>Try it</h3>
+  <p>The default settings are this prior: fair coin 10⁶, always heads and always tails 1 each, unknown bias
+  0.001. Run 20 steps at true probability 1 (all heads; 2²⁰ ≈ 10⁶, the same order as the fair weight) and
+  watch doubt set in. Then run 100 steps at 0.5: the first tail rules out the two-headed coin and “fair”
+  recovers.</p>
+</section>
+
+<section id="theory" class="theory" data-panel hidden>
+  <h2>Mathematical Framework</h2>
+
+  <h3>Core Idea: Composable Priors</h3>
+  <p>The framework implements a <strong>composable prior hierarchy</strong> where any prior can contain
+  sub-priors, which can themselves be mixtures. This recursive structure is not limited to the
+  binomial/coin-flip case—it generalises to any likelihood function with compatible priors.</p>
+<pre>CompoundPrior (mixture)
+├── DeltaPrior (p=0)          # Always tails
+├── DeltaPrior (p=1)          # Always heads
+├── DeltaPrior (p=0.5)        # Fair coin
+├── BetaPrior (α, β)          # Unknown bias
+└── CompoundPrior (nested)    # Sub-mixtures allowed!</pre>
+  <p><strong>Impossible priors are acceptable:</strong> when a hypothesis becomes impossible (e.g. p=0 after
+  seeing heads), the mixture update simply sets its weight to zero, excluding it from further inference.
+  A sub-prior given zero prior weight is excluded from the start in the same way.</p>
+
+  <hr>
+  <h3>1. Beta Prior (Conjugate to Bernoulli)</h3>
+  <p><strong>Conjugate update</strong> (after observing k heads, m tails):</p>
+  <blockquote>α′ = α₀ + k,  β′ = β₀ + m</blockquote>
+  <p><strong>Mean:</strong>  E[p] = α / (α + β)</p>
+  <p><strong>Variance:</strong>  Var(p) = αβ / [(α+β)²(α+β+1)]</p>
+  <p><strong>Log-normalisation:</strong>  ln P(D|Beta) = ln B(α′, β′) − ln B(α₀, β₀)</p>
+  <table>
+    <tr><th>Prior name</th><th>Parameters</th><th>Interpretation</th></tr>
+    <tr><td>Jeffreys</td><td>α=0.5, β=0.5</td><td>Non-informative (default)</td></tr>
+    <tr><td>Uniform</td><td>α=1, β=1</td><td>All biases equally likely</td></tr>
+    <tr><td>Haldane</td><td>α→0, β→0</td><td>Improper, data-dominated</td></tr>
+  </table>
+
+  <hr>
+  <h3>2. Delta Prior (Point Mass)</h3>
+  <p>Models fixed hypotheses where the coin bias is known exactly.</p>
+  <p><strong>Key insight:</strong> a Delta prior is a <strong>fixed belief</strong>: p₀ is held to be
+  <em>exactly</em> the coin's probability, whatever the evidence. Unlike a Beta prior, its parameters never
+  update. On its own that looks absurd for a Bayesian—a belief that no evidence can move. For 0 &lt; p₀ &lt; 1
+  every sequence of flips is compatible with it, so a lone Delta prior simply never changes. (Only p₀ = 0
+  or 1 can be refuted outright, by a single contrary flip.)</p>
+  <p>Inside a mixture it makes perfect sense. The evidence moves the Delta prior's <strong>weight</strong>
+  instead, through its likelihood (lognorm): up when the data fit p₀ better than the alternatives, down
+  when they fit worse, and to exactly zero when p₀ = 0 or 1 is contradicted. This holds wherever the
+  alternatives sit in the hierarchy. So fixed-belief hypotheses such as “this coin is fair” or “this coin
+  is two-headed” are legitimate priors after all, and not to be dismissed as absurd: they just have to
+  compete with alternatives.</p>
+  <p><strong>Log-likelihood:</strong>  ln P(D|p₀) = k·ln(p₀) + m·ln(1−p₀)</p>
+  <table>
+    <tr><th>Hypothesis</th><th>p₀</th><th>Becomes impossible when…</th></tr>
+    <tr><td>Always tails</td><td>0</td><td>Any heads observed</td></tr>
+    <tr><td>Always heads</td><td>1</td><td>Any tails observed</td></tr>
+    <tr><td>Fair coin</td><td>0.5</td><td>Never</td></tr>
+  </table>
+
+  <hr>
+  <h3>3. Compound Prior (Mixture)</h3>
+  <p><strong>Prior:</strong>  P(p) = Σᵢ wᵢ Pᵢ(p)</p>
+  <p><strong>Weight update (Bayes' rule):</strong></p>
+  <blockquote>wᵢ′ = P(D|Mᵢ) · wᵢ⁽⁰⁾ / Σⱼ P(D|Mⱼ) · wⱼ⁽⁰⁾</blockquote>
+  <p>In log-space: ln wᵢ′ = ln P(D|Mᵢ) + ln wᵢ⁽⁰⁾ − logsumexp(…)</p>
+  <p><strong>How different prior types update:</strong></p>
+  <table>
+    <tr><th>Prior type</th><th>On evidence</th></tr>
+    <tr><td>BetaPrior</td><td>Parameters update (α += heads, β += tails). Distribution sharpens.</td></tr>
+    <tr><td>DeltaPrior</td><td><strong>Parameters fixed.</strong> Only lognorm changes → affects mixture weight.</td></tr>
+    <tr><td>CompoundPrior</td><td>Recursively updates sub-priors, recomputes weights.</td></tr>
+  </table>
+  <p><strong>The essence of Bayesian model comparison:</strong> the Delta prior hypothesis doesn't
+  “learn”—it either gets supported or ruled out by evidence. Beta priors adapt <em>within</em> a model;
+  Delta priors compete <em>between</em> fixed models.</p>
+  <p><strong>Mixture mean:</strong>  E[p] = Σᵢ wᵢ μᵢ</p>
+  <p><strong>Mixture variance (law of total variance):</strong></p>
+  <blockquote>Var(p) = Σᵢ wᵢ σᵢ² + [Σᵢ wᵢ μᵢ² − (Σᵢ wᵢ μᵢ)²]</blockquote>
+
+  <hr>
+  <h3>4. Hierarchical Composability</h3>
+  <p>Sub-priors can themselves be CompoundPriors:</p>
+<pre>Coin (CompoundPrior)
+├── One-sided (CompoundPrior)
+│   ├── Always tails (DeltaPrior p=0)
+│   └── Always heads (DeltaPrior p=1)
+├── Fair (DeltaPrior p=0.5)
+└── Unknown (BetaPrior α=0.5, β=0.5)</pre>
+  <p><strong>Generality:</strong> replace BetaPrior with any conjugate prior (Normal-Normal, Gamma-Poisson,
+  etc.) and the CompoundPrior mechanics remain identical.</p>
+
+  <hr>
+  <h3>5. Sampling</h3>
+  <p><strong>From Beta:</strong>  p ~ Beta(α, β)</p>
+  <p><strong>From mixture:</strong></p>
+  <ol>
+    <li>Select component i with probability wᵢ</li>
+    <li>Sample p ~ Pᵢ</li>
+  </ol>
+</section>
+
+<footer>Source and background: <a href="https://github.com/RGaudoin/bayesian-coin">github.com/RGaudoin/bayesian-coin</a></footer>
+
+<script src="bayesian.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
