@@ -5,6 +5,10 @@ const $ = id => document.getElementById(id);
 const COLOURS = ['#e74c3c', '#9b59b6', '#3498db', '#2ecc71']; // same as the Dash app
 // Guard against freezing the tab; 100k per run proved ample in testing (runs of ~140k flips done in 10k steps)
 const MAX_STEPS_PER_RUN = 100000;
+// Plotting, not simulating, is what slows long runs (~1M SVG points at 200k flips). Unless
+// "plot every step" is ticked, show every step up to THIN_HEAD, then every k-th step so each
+// line has ~THIN_TARGET points: a plot ~1000 px wide cannot show more anyway.
+const THIN_HEAD = 2000, THIN_TARGET = 5000;
 
 let sim; // { coin, settings, combine, names, logw[], mean[], std[], flips[], trueP[], heads, error }
 
@@ -96,42 +100,61 @@ const LAYOUT = {
     : { orientation: 'h', yanchor: 'bottom', y: 1.02, xanchor: 'right', x: 1 },
   margin: NARROW ? { l: 50, r: 10, t: 50, b: 110 } : { l: 60, r: 20, t: 60, b: 40 },
 };
-// The mode bar covers the titles on phones, where pinch-zoom does the job anyway
+// The mode bar covers the titles on phones; dragging on a plot still zooms without it
 const CONFIG = { responsive: true, displaylogo: false, displayModeBar: NARROW ? false : 'hover' };
 const range = (n, start = 0) => Array.from({ length: n }, (_, i) => i + start);
 
+// Steps (0 = prior) to plot, shared by all three plots. Thinned points are exact states, not
+// averages; ruled-out points and changes of the true p are always kept so no event is lost.
+function plotSteps(alive) {
+  const n = sim.logw.length;
+  if ($('plot-all').checked || n <= THIN_TARGET) return { idx: range(n), k: 1 };
+  const k = Math.ceil((n - THIN_HEAD) / (THIN_TARGET - THIN_HEAD));
+  const keep = new Set(range(THIN_HEAD));
+  for (let s = THIN_HEAD; s < n; s += k) keep.add(s);
+  keep.add(n - 1);
+  alive.forEach(a => a.forEach((x, s) => { if (x && a[s + 1] === false) { keep.add(s); keep.add(s + 1); } }));
+  sim.trueP.forEach((p, i) => { if (i > 0 && p !== sim.trueP[i - 1]) { keep.add(i); keep.add(i + 1); } });
+  return { idx: [...keep].sort((a, b) => a - b), k };
+}
+
 function renderPlots() {
   const useLog = document.querySelector('input[name=scale]:checked').value === 'log';
-  const steps = range(sim.logw.length);
+  const alive = sim.names.map((_, j) => sim.logw.map(lw => lw[j] !== -Infinity));
+  const { idx, k } = plotSteps(alive);
+  const last = Math.max(1, sim.logw.length - 1);
   // Fixed range: markers would otherwise make Plotly pad the axis past step 0
-  LAYOUT.xaxis = { title: { text: 'Step (flips seen; 0 = prior)' }, range: [0, Math.max(1, steps.length - 1)] };
+  LAYOUT.xaxis = {
+    title: { text: 'Step (flips seen; 0 = prior)'
+                   + (k > 1 ? ` · 1 in ${k} steps shown beyond ${THIN_HEAD.toLocaleString()}` : '') },
+    range: [0, last],
+  };
 
-  const weightTraces = sim.names.map((name, j) => {
-    const alive = sim.logw.map(lw => lw[j] !== -Infinity);
-    return {
-      x: steps,
-      // Ruled-out arms are -inf in log space; null leaves a gap so the line simply ends
-      y: sim.logw.map((lw, i) => (!alive[i] ? (useLog ? null : 0) : useLog ? lw[j] : Math.exp(lw[j]))),
-      mode: 'lines+markers', cliponaxis: false, name, line: { color: COLOURS[j % COLOURS.length], width: 2 },
-      // Mark the last point before an arm is ruled out; an arm killed by the first flip
-      // would otherwise be a single invisible point at step 0
-      marker: { size: alive.map((a, i) => (a && alive[i + 1] === false ? 8 : 0)) },
-    };
-  });
+  const weightTraces = sim.names.map((name, j) => ({
+    x: idx,
+    // Ruled-out arms are -inf in log space; null leaves a gap so the line simply ends
+    y: idx.map(s => (!alive[j][s] ? (useLog ? null : 0) : useLog ? sim.logw[s][j] : Math.exp(sim.logw[s][j]))),
+    mode: 'lines+markers', cliponaxis: false, name, line: { color: COLOURS[j % COLOURS.length], width: 2 },
+    // Mark the last point before an arm is ruled out; an arm killed by the first flip
+    // would otherwise be a single invisible point at step 0
+    marker: { size: idx.map(s => (alive[j][s] && alive[j][s + 1] === false ? 8 : 0)) },
+  }));
   Plotly.react('weights-plot', weightTraces, {
     ...LAYOUT, title: { text: 'Hypothesis Weights Over Time' },
     yaxis: { title: { text: useLog ? 'Log-weight' : 'Probability' } },
   }, CONFIG);
 
-  const upper = sim.mean.map((m, i) => m + sim.std[i]);
-  const lower = sim.mean.map((m, i) => m - sim.std[i]);
-  const flipSteps = range(sim.flips.length, 1);
+  const upper = idx.map(s => sim.mean[s] + sim.std[s]);
+  const lower = idx.map(s => sim.mean[s] - sim.std[s]);
+  // Flip-based series start at step 1; series index i holds step i + 1
+  const flipIdx = idx.filter(s => s > 0);
   // A fresh object per plot: Plotly annotates the trace objects it is given
-  const trueTrace = () => ({ x: flipSteps, y: sim.trueP, mode: 'lines', name: 'True Probability',
-                             line: { color: '#e67e22', width: 2, dash: 'dash' } });
+  const trueTrace = () => ({ x: flipIdx, y: flipIdx.map(s => sim.trueP[s - 1]), mode: 'lines',
+                             name: 'True Probability', line: { color: '#e67e22', width: 2, dash: 'dash' } });
   Plotly.react('stats-plot', [
-    { x: steps, y: sim.mean, mode: 'lines', name: 'Posterior Mean', line: { color: '#9b59b6', width: 2 } },
-    { x: steps.concat(steps.slice().reverse()), y: upper.concat(lower.reverse()), fill: 'toself',
+    { x: idx, y: idx.map(s => sim.mean[s]), mode: 'lines', name: 'Posterior Mean',
+      line: { color: '#9b59b6', width: 2 } },
+    { x: idx.concat(idx.slice().reverse()), y: upper.concat(lower.reverse()), fill: 'toself',
       fillcolor: 'rgba(155, 89, 182, 0.2)', line: { color: 'rgba(255,255,255,0)' }, name: 'Mean ± Std',
       hoverinfo: 'skip' },
     trueTrace(),
@@ -141,7 +164,7 @@ function renderPlots() {
   let cum = 0;
   const cumMean = sim.flips.map((f, i) => (cum += f) / (i + 1));
   Plotly.react('flips-plot', [
-    { x: flipSteps, y: cumMean, mode: 'lines', name: 'Cumulative Mean', line: { color: '#1abc9c', width: 2 } },
+    { x: flipIdx, y: flipIdx.map(s => cumMean[s - 1]), mode: 'lines', name: 'Cumulative Mean', line: { color: '#1abc9c', width: 2 } },
     trueTrace(),
   ], { ...LAYOUT, title: { text: 'Observed Flips (Cumulative Mean)' },
        yaxis: { title: { text: 'Proportion Heads' }, range: [0, 1] } }, CONFIG);
@@ -194,6 +217,7 @@ document.querySelectorAll('[data-prior]').forEach(el => el.addEventListener('inp
 $('reset-btn').addEventListener('click', reset);
 $('run-btn').addEventListener('click', run);
 document.querySelectorAll('input[name=scale]').forEach(el => el.addEventListener('change', renderPlots));
+$('plot-all').addEventListener('change', renderPlots);
 
 // Slider for quick choices, text box for exact values; each keeps the other in sync
 $('true-prob-slider').addEventListener('input', e => { $('true-prob').value = e.target.value; });
@@ -210,3 +234,18 @@ document.querySelectorAll('.tabs button').forEach(btn => btn.addEventListener('c
 }));
 
 reset();
+
+// Zooming or panning one plot moves the other two to the same steps (they share the step axis)
+const PLOTS = ['weights-plot', 'stats-plot', 'flips-plot'];
+let syncing = false;
+PLOTS.forEach(id => $(id).on('plotly_relayout', ev => {
+  if (syncing) return;
+  let r;
+  if (ev['xaxis.range[0]'] !== undefined) r = [ev['xaxis.range[0]'], ev['xaxis.range[1]']];
+  else if (ev['xaxis.range']) r = ev['xaxis.range'];
+  else if (ev['xaxis.autorange']) r = LAYOUT.xaxis.range; // double-click: back to the full run
+  else return;
+  syncing = true;
+  Promise.all(PLOTS.filter(o => o !== id).map(o => Plotly.relayout(o, { 'xaxis.range': r })))
+    .finally(() => { syncing = false; });
+}));
