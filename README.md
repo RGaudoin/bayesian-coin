@@ -14,7 +14,7 @@ I thought to myself: let's assume I flip a coin I find on the road 10 times and 
 
 I watched the prior shift towards heads, and the posterior too—even after just 10 flips. Yet in reality, 10 heads in a row happens roughly 1 in 1000 times. Nobody actually suspects that a randomly found coin has a weird distribution other than 50/50.
 
-So I tried a very informative prior like Beta(10⁶, 10⁶): a million pseudo-counts each way, to say a biased coin is less likely than one in a million. But even then, as a Bayesian should I believe in an odd, lopsided distribution slightly shifted away from fair? Who, in that situation, believes the coin's most likely p is 0.4999-something? And p = 1 never gains any probability however long the run of heads, so I could never come to believe the coin is two-headed. Again, no way I believe that. What went wrong? Binomial Bayes is easy, no?
+So I tried a very informative prior like Beta(10⁶, 10⁶): a million pseudo-counts each way, to say a biased coin is less likely than one in a million. But even then, as a Bayesian should I believe in an odd, lopsided distribution slightly shifted away from fair? Who, in that situation, believes the coin's most likely p is something like 0.4999? And p = 1 never gains any probability however long the run of heads, so I could never come to believe the coin is two-headed. Again, no way I believe that. What went wrong? Binomial Bayes is easy, no?
 
 The answer is obvious once you see it: **nobody actually believes in beta priors for coins**; we choose them for convenience, not because they describe what we believe. The real prior is something else:
 
