@@ -131,6 +131,7 @@
     <h3>Display Options</h3>
     <label><input type="radio" name="scale" value="log" checked> Log-weights</label>
     <label><input type="radio" name="scale" value="prob"> Probabilities</label>
+    <label style="margin-top:8px"><input type="checkbox" id="plot-all"> Plot every step (slow for long runs)</label>
 
     <hr>
     <div id="current-stats"></div>
@@ -230,7 +231,7 @@
 
   <hr>
   <h3>2. Delta Prior (Point Mass)</h3>
-  <p>Models fixed hypotheses where the coin bias is known exactly.</p>
+  <p>Models hypotheses in which the coin’s bias is deemed to be exactly p₀.</p>
   <p><strong>Key insight:</strong> a Delta prior is a <strong>fixed belief</strong>: p₀ is held to be
   <em>exactly</em> the coin's probability, whatever the evidence. Unlike a Beta prior, its parameters never
   update. On its own that looks absurd for a Bayesian—a belief that no evidence can move. For 0 &lt; p₀ &lt; 1
