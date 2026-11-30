@@ -34,11 +34,19 @@ class SimulationState:
         self.stats_history = []
         self.true_prob_history = []
         self.step = 0
+        self.error = None
 
     def run_steps(self, n_steps, true_prob):
         for _ in range(n_steps):
+            if self.error:
+                return  # blocked until a valid reset
             flip = np.random.binomial(1, true_prob, size=1)
             self.coin.update(flip)
+            if self.coin.is_zero:
+                # Only possible when all prior mass sits on hypotheses the data can rule out
+                self.error = (f"Flip {self.step + 1} ({'heads' if flip[0] else 'tails'}) "
+                              "contradicts the prior: every hypothesis is ruled out. Reset to continue.")
+                return
             self.weights_history.append(self.coin._params['logweights'].copy())
             self.flips_history.append(flip[0])
             self.stats_history.append(self.coin.stats(std=True))
@@ -469,8 +477,12 @@ def reset_simulation(n_clicks, p_0, p_1, p_fair, p_noninf, combine, beta_alpha, 
     beta_alpha_val = safe_float(beta_alpha, 0.5)
     beta_beta_val = safe_float(beta_beta, 0.5)
     print(f"Resetting with: p_0={p_0_val}, p_1={p_1_val}, p_fair={p_fair_val}, p_noninf={p_noninf_val}, combine={combine_bool}, beta_alpha={beta_alpha_val}, beta_beta={beta_beta_val}")
-    state.reset(p_0_val, p_1_val, p_fair_val, p_noninf_val, combine_bool,
-                beta_alpha_val, beta_beta_val)
+    try:
+        state.reset(p_0_val, p_1_val, p_fair_val, p_noninf_val, combine_bool,
+                    beta_alpha_val, beta_beta_val)
+    except ValueError as e:
+        state.reset()  # keeps plots consistent; runs stay blocked while error is set
+        state.error = f"{e}. Fix the prior and reset."
     return n_clicks
 
 
@@ -620,7 +632,11 @@ def update_plots(reset_data, run_data, log_scale, show_probs):
     )
 
     # Current stats display
-    if state.step > 0:
+    if state.error:
+        stats_display = html.Div([
+            html.P(state.error, style={'color': '#c0392b', 'fontWeight': 'bold'})
+        ])
+    elif state.step > 0:
         mean, std = state.coin.stats(std=True)
         weights = np.exp(state.coin._params['logweights'])
 
