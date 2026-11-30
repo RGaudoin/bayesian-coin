@@ -143,7 +143,7 @@ Only the likelihood (lognorm) changes, affecting the prior's weight in a mixture
 |------------|-----|----------------------------|
 | Always tails | 0 | Any heads observed |
 | Always heads | 1 | Any tails observed |
-| Fair coin | 0.5 | Never |
+| Any other fixed bias, including fair (0.5) | 0 < p₀ < 1 | Never |
 
 ---
 

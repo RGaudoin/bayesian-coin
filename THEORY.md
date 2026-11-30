@@ -75,7 +75,7 @@ $$\ln P(D | p_0) = k \ln(p_0) + m \ln(1 - p_0)$$
 |------------|-----|----------------------------|------------------|
 | Always tails | 0 | Any heads observed | $w \to 0$ ($\ln w = -\infty$) |
 | Always heads | 1 | Any tails observed | $w \to 0$ ($\ln w = -\infty$) |
-| Fair coin | 0.5 | Never | Remains valid |
+| Any other fixed bias, including fair (0.5) | $0 < p_0 < 1$ | Never | Stays positive; still rises or falls relative to the alternatives |
 
 **Why this is valid:** In a mixture, impossible hypotheses simply receive zero posterior weight. They don't break the inference—they get ruled out by the evidence, which is exactly what Bayesian updating should do. The mixture renormalises over the remaining valid hypotheses.
 
