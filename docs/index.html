@@ -16,6 +16,8 @@
   [hidden] { display: none !important; } /* otherwise .sim's display:grid beats the attribute */
   body { margin: 0; background: var(--bg); color: var(--ink); font-family: Arial, sans-serif; }
   h1 { text-align: center; margin: 20px 16px; font-size: clamp(1.4rem, 4vw, 2rem); }
+  .byline { text-align: center; margin: -14px 16px 16px; color: var(--muted); font-size: 0.9rem; }
+  .byline a { color: inherit; }
   h3 { color: #34495e; margin: 0 0 12px; }
   .tabs { display: flex; justify-content: center; border-bottom: 1px solid #d6d6d6; margin: 0 16px; }
   .tabs button {
@@ -85,6 +87,7 @@
 </head>
 <body>
 <h1>Bayesian Coin Inference Explorer</h1>
+<p class="byline">by <a href="/">Rene Gaudoin</a></p>
 
 <nav class="tabs" role="tablist">
   <button role="tab" aria-selected="true" data-tab="simulation">Simulation</button>
@@ -293,7 +296,8 @@
   </ol>
 </section>
 
-<footer>Source and background: <a href="https://github.com/RGaudoin/bayesian-coin">github.com/RGaudoin/bayesian-coin</a></footer>
+<!-- Root-relative: the user site on github.io now, the custom domain later, with no edit -->
+<footer><a href="/">Home</a> · Source and background: <a href="https://github.com/RGaudoin/bayesian-coin">github.com/RGaudoin/bayesian-coin</a></footer>
 
 <script src="bayesian.js"></script>
 <script src="app.js"></script>
