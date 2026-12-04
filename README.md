@@ -4,7 +4,7 @@ Hierarchical Bayes and everything you never knew you never knew about binomial B
 
 *(Disclaimer: no rocket science here)*
 
-**[Try it live](https://rgaudoin.github.io/bayesian-coin/)**: runs in the browser, nothing to install.
+**[Try it live](https://www.gaudoin.com/bayesian-coin/)**: runs in the browser, nothing to install.
 
 ## Background
 
@@ -36,7 +36,7 @@ It all makes sense. One should never think something is too simple or unworthy o
 
 - **[THEORY.md](THEORY.md)** - Mathematical framework and formulas
 - **[USAGE.md](USAGE.md)** - Running the app and features
-- **[Web version](https://rgaudoin.github.io/bayesian-coin/)** - the same app in the browser (static page in `docs/`)
+- **[Web version](https://www.gaudoin.com/bayesian-coin/)** - the same app in the browser (static page in `docs/`)
 
 ## Quick Start
 
