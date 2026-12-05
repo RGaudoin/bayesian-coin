@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from scipy.special import betainc
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from utils import mk_coin  # noqa: E402
@@ -27,10 +28,36 @@ CASES = [
     ('zero weights (flat)', dict(p_0=0, p_1=3, p_fair=0, p_noninf=1, combine=False), [1, 1, 1, 0, 1]),
     ('contradiction: only one-sided priors, then both sides seen',
      dict(p_fair=0, p_noninf=0), [1, 1, 0, 1]),
+    ('quantile jumps: default prior, 30 heads (fair weight crosses 0.9 and 0.1)', {}, [1] * 30),
+    ('quantiles with a large Beta: Beta(1000, 1000) only, 2,000 flips at p = 0.45',
+     dict(p_0=0, p_1=0, p_fair=0, p_noninf=1, beta_alpha=1000, beta_beta=1000),
+     rng.binomial(1, 0.45, 2_000).tolist()),
     ('invalid: all weights zero', dict(p_0=0, p_1=0, p_fair=0, p_noninf=0), []),
     ('invalid: negative weight', dict(p_0=-1), []),
 ]
 KEEP_EVERY = 100  # thin the long run's per-step records; short cases keep every step
+
+
+def leaves(prior, w=1.0):
+    """Flatten the hierarchy into (weight, point mass p0 | Beta(a, b)) leaves, as docs/bayesian.js does."""
+    params = prior._params
+    if 'logweights' in params:
+        return [leaf for sub, lw, dead in zip(params['priors'], params['logweights'], params['is_zero'])
+                for leaf in leaves(sub, 0.0 if dead else w * np.exp(lw))]
+    if 'p0' in params:
+        return [(w, params['p0'], None)]
+    return [(w, params['alpha'], params['beta'])]
+
+
+def quantile(leaf_list, q):
+    """Smallest x with mixture CDF >= q; same bisection as the JS, with scipy's betainc for the Beta part."""
+    def cdf(x):
+        return sum(w * (betainc(a, b, x) if b is not None else float(x >= a)) for w, a, b in leaf_list if w)
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (lo, mid) if cdf(mid) >= q else (mid, hi)
+    return hi
 
 
 def snapshot(step, coin):
@@ -41,6 +68,8 @@ def snapshot(step, coin):
         rec['innerLogw'] = inner._params['logweights'].tolist()
     if not coin.is_zero:
         rec['mean'], rec['std'] = (float(x) for x in coin.stats(std=True))
+        lv = leaves(coin)
+        rec['q10'], rec['q90'] = quantile(lv, 0.1), quantile(lv, 0.9)
     return rec
 
 
