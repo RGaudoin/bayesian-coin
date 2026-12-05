@@ -4,8 +4,11 @@
 
 The app also runs in the browser with nothing to install: **[try it live](https://www.gaudoin.com/bayesian-coin/)**. It is a static JavaScript port in `docs/` with the same maths (checked against the Python classes by `tests/check.html`). Differences from the Dash app:
 
-- an extra **Background** tab with the story behind the project
-- one display toggle (log-weights or probabilities)
+- extra **Examples** and **Background** tabs: one-click scripted runs (e.g. 20 heads under three priors) and the story behind the project
+- presets: the composed prior, Jeffreys only, and an informative Beta(1000, 1000)
+- Reset keeps earlier runs as dotted mean lines in the statistics plot (up to 5); **Replay flips** re-runs the same flips under the current prior settings, so priors can be compared on identical evidence
+- uncertainty band: 10–90% posterior interval (default) or mean ± 1 sd; the interval is asymmetric and can jump at point masses (see the Theory tab)
+- one weights display toggle (log-weights or probabilities)
 - the plots start at step 0, the prior itself; a dot marks the last point of each hypothesis before it is ruled out
 - editing a prior setting shows a reminder to press Reset; the hierarchy diagram always shows the model that is running
 - at most 100,000 steps per run (runs accumulate, so longer histories are fine)

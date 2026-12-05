@@ -10,29 +10,80 @@ const MAX_STEPS_PER_RUN = 100000;
 // line has ~THIN_TARGET points: a plot ~1000 px wide cannot show more anyway.
 const THIN_HEAD = 2000, THIN_TARGET = 5000;
 
-let sim; // { coin, settings, combine, names, logw[], mean[], std[], flips[], trueP[], heads, error }
+let sim; // { coin, settings, label, combine, names, logw[], mean[], std[], leafW[], flips[], trueP[], heads, error }
+// 10% and 90% posterior quantiles for the interval band
+const Q_LO = 0.1, Q_HI = 0.9;
+
+// Field values exactly as typed, so a preset can be recognised again after a manual edit
+const PRESETS = {
+  composed: { label: 'Composed (default)', p0: '1', p1: '1', pFair: '1000000', pUnknown: '0.001',
+              alpha: '0.5', beta: '0.5', combine: true },
+  jeffreys: { label: 'Jeffreys only', p0: '0', p1: '0', pFair: '0', pUnknown: '1',
+              alpha: '0.5', beta: '0.5', combine: true },
+  // Beta(1000, 1000): sd 0.011, so 20 heads only move the mean to ~0.505 (looks like "exactly fair"),
+  // yet it learns p = 0.49 within a few thousand flips; 1e4+ acts like a point mass at this scale
+  informative: { label: 'Informative Beta(1000, 1000)', p0: '0', p1: '0', pFair: '0', pUnknown: '1',
+                 alpha: '1000', beta: '1000', combine: true },
+};
+const FIELDS = { p0: 'p-0', p1: 'p-1', pFair: 'p-fair', pUnknown: 'p-noninf', alpha: 'beta-alpha', beta: 'beta-beta' };
+
+// Earlier runs, drawn as faded mean lines so priors can be compared. Mean only: the hypotheses
+// (weights) differ between priors, and bands would clutter the plot.
+const MAX_OVERLAYS = 5;
+const OVERLAY_COLOURS = ['#7f8c8d', '#2c3e50', '#16a085', '#c0392b', '#2980b9'];
+let overlays = [], overlayCount = 0;
+// Flips of the most recent run that had any, so Replay still works right after a Reset
+let lastRun = null;
 
 function readPriorSettings() {
-  return {
-    p0: $('p-0').value.trim(), p1: $('p-1').value.trim(),
-    pFair: $('p-fair').value.trim(), pUnknown: $('p-noninf').value.trim(),
-    alpha: $('beta-alpha').value.trim(), beta: $('beta-beta').value.trim(),
-    combine: $('combine').checked,
-  };
+  const s = { combine: $('combine').checked };
+  for (const [k, id] of Object.entries(FIELDS)) s[k] = $(id).value.trim();
+  return s;
+}
+
+// Numeric comparison, so "1e6" still counts as the default preset's "1000000"
+function presetKey(settings) {
+  const same = p => p.combine === settings.combine
+    && Object.keys(FIELDS).every(k => Number(p[k]) === Number(settings[k]) && settings[k] !== '');
+  return Object.keys(PRESETS).find(k => same(PRESETS[k])) || 'custom';
+}
+
+function applyPreset(key) {
+  const p = PRESETS[key];
+  for (const [k, id] of Object.entries(FIELDS)) $(id).value = p[k];
+  $('combine').checked = p.combine;
+  checkPriorChanged();
 }
 
 function record(s) {
   const [m, v] = s.coin.stats();
   s.logw.push(s.coin.logw.slice());
+  // Leaf weights only (a few numbers per step): the Beta parameters follow from the flips, so
+  // quantiles can be computed later for just the plotted steps
+  const leaves = s.coin.leaves();
+  if (!s.leafTpl) s.leafTpl = leaves;
+  s.leafW.push(leaves.map(l => l.w));
   s.mean.push(m);
   s.std.push(Math.sqrt(v));
 }
 
+// Keep the outgoing run as an overlay; empty runs (no flips) are not worth keeping
+function archiveRun() {
+  if (!sim || !sim.coin || !sim.flips.length) return;
+  lastRun = runFlips();
+  overlays.push({ label: `${sim.label} · ${sim.flips.length.toLocaleString()} flips`, mean: sim.mean,
+                  colour: OVERLAY_COLOURS[overlayCount++ % OVERLAY_COLOURS.length] });
+  if (overlays.length > MAX_OVERLAYS) overlays.shift();
+}
+
 function reset() {
+  archiveRun();
   const settings = readPriorSettings();
   // Empty or non-numeric fields become NaN, which mkCoin reports as an error
   const num = x => (x === '' ? NaN : Number(x));
-  const s = { settings, combine: settings.combine, logw: [], mean: [], std: [], flips: [], trueP: [],
+  const key = presetKey(settings);
+  const s = { settings, label: key === 'custom' ? 'Custom prior' : PRESETS[key].label, combine: settings.combine,
+              logw: [], mean: [], std: [], leafW: [], leafTpl: null, qCache: new Map(), flips: [], trueP: [],
               heads: 0, error: null };
   try {
     s.coin = mkCoin(num(settings.p0), num(settings.p1), num(settings.pFair), num(settings.pUnknown),
@@ -65,29 +116,58 @@ function run() {
   err.hidden = true;
 
   for (let i = 0; i < n; i++) {
-    const heads = Math.random() < p ? 1 : 0; // p = 0 never gives heads, p = 1 always does
-    sim.coin.update(heads, 1 - heads);
-    if (sim.coin.isZero) {
-      // Only possible when all prior mass sits on hypotheses the data can rule out
-      sim.error = `Flip ${sim.flips.length + 1} (${heads ? 'heads' : 'tails'}) contradicts the prior: `
-                + 'every hypothesis is ruled out. Reset to continue.';
-      break;
-    }
-    sim.flips.push(heads);
-    sim.heads += heads;
-    sim.trueP.push(p);
-    record(sim);
+    // p = 0 never gives heads, p = 1 always does
+    if (!step(Math.random() < p ? 1 : 0, p)) break;
   }
   render();
 }
 
+// Feed one flip to the running prior; false once the evidence has ruled out every hypothesis
+function step(heads, p) {
+  sim.coin.update(heads, 1 - heads);
+  if (sim.coin.isZero) {
+    // Only possible when all prior mass sits on hypotheses the data can rule out
+    sim.error = `Flip ${sim.flips.length + 1} (${heads ? 'heads' : 'tails'}) contradicts the prior: `
+              + 'every hypothesis is ruled out. Reset to continue.';
+    return false;
+  }
+  sim.flips.push(heads);
+  sim.heads += heads;
+  sim.trueP.push(p);
+  record(sim);
+  return true;
+}
+
+// Same flips, current prior settings: compares priors on identical evidence, so differences are
+// down to the prior and not to luck (random runs would otherwise differ flip by flip)
+// A replay cut short by a contradiction keeps its full source, so the next replay sees all of it;
+// otherwise the run's own flips (a replayed source plus any steps run after it)
+function runFlips() {
+  const own = { flips: sim.flips, trueP: sim.trueP };
+  return sim.source && sim.source.flips.length > own.flips.length ? sim.source : own;
+}
+
+function replay() {
+  const src = sim.flips.length || sim.source ? runFlips() : lastRun;
+  if (!src) return;
+  reset();
+  sim.source = src;
+  if (!sim.coin) return;
+  for (let i = 0; i < src.flips.length; i++) if (!step(src.flips[i], src.trueP[i])) break;
+  render();
+}
+
 // Hierarchy of the model that is actually running (not of the unapplied checkbox state)
+// Zero-weight hypotheses (e.g. in the Beta-only presets) are greyed out: they take no part
 function renderHierarchy() {
-  const leaf = t => `<li><span class="node leaf">${t}</span></li>`;
+  const top = sim.coin ? sim.coin.excluded : [];
+  const inner = sim.coin && sim.combine ? sim.coin.priors[0].excluded : [];
+  const off = x => (x ? ' off' : '');
+  const leaf = (t, x) => `<li><span class="node leaf${off(x)}">${t}</span></li>`;
   const children = sim.combine
-    ? `<li><span class="node branch">One-sided</span><ul>${leaf('p=0')}${leaf('p=1')}</ul></li>`
-      + leaf('Fair (p=0.5)') + leaf('Unknown (Beta)')
-    : leaf('p=0') + leaf('p=1') + leaf('Fair') + leaf('Beta');
+    ? `<li><span class="node branch${off(top[0])}">One-sided</span><ul>${leaf('p=0', top[0] || inner[0])}${leaf('p=1', top[0] || inner[1])}</ul></li>`
+      + leaf('Fair (p=0.5)', top[1]) + leaf('Unknown (Beta)', top[2])
+    : leaf('p=0', top[0]) + leaf('p=1', top[1]) + leaf('Fair', top[2]) + leaf('Beta', top[3]);
   $('hierarchy').innerHTML = `<ul><li><span class="node root">Coin</span><ul>${children}</ul></li></ul>`;
 }
 
@@ -106,23 +186,44 @@ const range = (n, start = 0) => Array.from({ length: n }, (_, i) => i + start);
 
 // Steps (0 = prior) to plot, shared by all three plots. Thinned points are exact states, not
 // averages; ruled-out points and changes of the true p are always kept so no event is lost.
-function plotSteps(alive) {
-  const n = sim.logw.length;
-  if ($('plot-all').checked || n <= THIN_TARGET) return { idx: range(n), k: 1 };
+function strideSteps(n) {
+  if ($('plot-all').checked || n <= THIN_TARGET) return { keep: new Set(range(n)), k: 1 };
   const k = Math.ceil((n - THIN_HEAD) / (THIN_TARGET - THIN_HEAD));
   const keep = new Set(range(THIN_HEAD));
   for (let s = THIN_HEAD; s < n; s += k) keep.add(s);
   keep.add(n - 1);
+  return { keep, k };
+}
+
+function plotSteps(alive) {
+  const { keep, k } = strideSteps(sim.logw.length);
+  if (k === 1) return { idx: [...keep], k };
   alive.forEach(a => a.forEach((x, s) => { if (x && a[s + 1] === false) { keep.add(s); keep.add(s + 1); } }));
   sim.trueP.forEach((p, i) => { if (i > 0 && p !== sim.trueP[i - 1]) { keep.add(i); keep.add(i + 1); } });
   return { idx: [...keep].sort((a, b) => a - b), k };
+}
+
+// [10%, 90%] quantiles at step s, rebuilt from the stored leaf weights; cached, as history never changes
+function intervalAt(s, cumHeads) {
+  let q = sim.qCache.get(s);
+  if (q) return q;
+  const leaves = sim.leafTpl.map((l, i) => {
+    const w = sim.leafW[s][i];
+    if ('p' in l) return { w, p: l.p };
+    const h = s ? cumHeads[s - 1] : 0; // Beta(a0 + heads, b0 + tails) after s flips
+    return { w, a: l.a + h, b: l.b + (s - h) };
+  });
+  q = [mixtureQuantile(leaves, Q_LO), mixtureQuantile(leaves, Q_HI)];
+  sim.qCache.set(s, q);
+  return q;
 }
 
 function renderPlots() {
   const useLog = document.querySelector('input[name=scale]:checked').value === 'log';
   const alive = sim.names.map((_, j) => sim.logw.map(lw => lw[j] !== -Infinity));
   const { idx, k } = plotSteps(alive);
-  const last = Math.max(1, sim.logw.length - 1);
+  // Shared step axis covers the current run and any longer overlay
+  const last = Math.max(1, sim.logw.length - 1, ...overlays.map(o => o.mean.length - 1));
   // Fixed range: markers would otherwise make Plotly pad the axis past step 0
   LAYOUT.xaxis = {
     title: { text: 'Step (flips seen; 0 = prior)'
@@ -134,7 +235,7 @@ function renderPlots() {
     x: idx,
     // Ruled-out arms are -inf in log space; null leaves a gap so the line simply ends
     y: idx.map(s => (!alive[j][s] ? (useLog ? null : 0) : useLog ? sim.logw[s][j] : Math.exp(sim.logw[s][j]))),
-    mode: 'lines+markers', cliponaxis: false, name, line: { color: COLOURS[j % COLOURS.length], width: 2 },
+    mode: 'lines+markers', cliponaxis: false, name, showlegend: !sim.coin.excluded[j], line: { color: COLOURS[j % COLOURS.length], width: 2 },
     // Mark the last point before an arm is ruled out; an arm killed by the first flip
     // would otherwise be a single invisible point at step 0
     marker: { size: idx.map(s => (alive[j][s] && alive[j][s + 1] === false ? 8 : 0)) },
@@ -144,25 +245,42 @@ function renderPlots() {
     yaxis: { title: { text: useLog ? 'Log-weight' : 'Probability' } },
   }, CONFIG);
 
-  const upper = idx.map(s => sim.mean[s] + sim.std[s]);
-  const lower = idx.map(s => sim.mean[s] - sim.std[s]);
+  let cum = 0;
+  const cumHeads = sim.flips.map(f => (cum += f));
+  // The sd band is symmetric by construction; the quantile interval follows the actual posterior,
+  // e.g. no mass below 0.5 after a run of heads under the composed prior
+  const useInterval = document.querySelector('input[name=band]:checked').value === 'interval';
+  const band = useInterval ? idx.map(s => intervalAt(s, cumHeads)) : null;
+  const upper = useInterval ? band.map(q => q[1]) : idx.map(s => sim.mean[s] + sim.std[s]);
+  const lower = useInterval ? band.map(q => q[0]) : idx.map(s => sim.mean[s] - sim.std[s]);
   // Flip-based series start at step 1; series index i holds step i + 1
   const flipIdx = idx.filter(s => s > 0);
   // A fresh object per plot: Plotly annotates the trace objects it is given
   const trueTrace = () => ({ x: flipIdx, y: flipIdx.map(s => sim.trueP[s - 1]), mode: 'lines',
                              name: 'True Probability', line: { color: '#e67e22', width: 2, dash: 'dash' } });
+  const overlayTraces = overlays.map(o => {
+    const oi = [...strideSteps(o.mean.length).keep];
+    return { x: oi, y: oi.map(s => o.mean[s]), mode: 'lines', name: o.label, opacity: 0.8,
+             line: { color: o.colour, width: 1.5, dash: 'dot' } };
+  });
+  // With earlier runs the legend gets long, so it goes below the plot (as on phones), one row each
+  const extra = overlays.length ? 22 * overlays.length + (NARROW ? 0 : 70) : 0;
+  const statsLegend = overlays.length
+    ? { orientation: 'h', yref: 'container', yanchor: 'bottom', y: 0, xanchor: 'left', x: 0 } : LAYOUT.legend;
   Plotly.react('stats-plot', [
-    { x: idx, y: idx.map(s => sim.mean[s]), mode: 'lines', name: 'Posterior Mean',
+    ...overlayTraces,
+    { x: idx, y: idx.map(s => sim.mean[s]), mode: 'lines', name: `Posterior Mean · ${sim.label}`,
       line: { color: '#9b59b6', width: 2 } },
     { x: idx.concat(idx.slice().reverse()), y: upper.concat(lower.reverse()), fill: 'toself',
-      fillcolor: 'rgba(155, 89, 182, 0.2)', line: { color: 'rgba(255,255,255,0)' }, name: 'Mean ± Std',
+      fillcolor: 'rgba(155, 89, 182, 0.2)', line: { color: 'rgba(255,255,255,0)' }, name: useInterval ? '10–90% interval' : 'Mean ± 1 sd',
       hoverinfo: 'skip' },
     trueTrace(),
-  ], { ...LAYOUT, title: { text: 'Posterior Statistics' },
+  ], { ...LAYOUT, title: { text: 'Posterior Statistics' }, height: 300 + extra, legend: statsLegend,
+       margin: { ...LAYOUT.margin, b: LAYOUT.margin.b + extra },
        yaxis: { title: { text: 'Probability' }, range: [0, 1] } }, CONFIG);
+  $('stats-plot').style.height = `${300 + extra}px`;
 
-  let cum = 0;
-  const cumMean = sim.flips.map((f, i) => (cum += f) / (i + 1));
+  const cumMean = cumHeads.map((h, i) => h / (i + 1));
   Plotly.react('flips-plot', [
     { x: flipIdx, y: flipIdx.map(s => cumMean[s - 1]), mode: 'lines', name: 'Cumulative Mean', line: { color: '#1abc9c', width: 2 } },
     trueTrace(),
@@ -194,6 +312,7 @@ function renderStats() {
     <p>Total steps: ${sim.flips.length} (${sim.heads} heads)</p>
     <p>Posterior mean: ${mean.toFixed(4)}</p>
     <p>Posterior std: ${Math.sqrt(v).toFixed(4)}</p>
+    <p>10–90% interval: [${mixtureQuantile(sim.coin.leaves(), Q_LO).toFixed(4)}, ${mixtureQuantile(sim.coin.leaves(), Q_HI).toFixed(4)}]</p>
     <hr><p><strong>Hypothesis probabilities:</strong></p>${rows}
     <hr><p><strong>Beta prior params:</strong></p>
     <p>α: ${beta.alpha.toFixed(1)}</p><p>β: ${beta.beta.toFixed(1)}</p>
@@ -202,6 +321,8 @@ function renderStats() {
 
 function render() {
   $('run-btn').disabled = !sim.coin || !!sim.error;
+  $('clear-overlays').disabled = !overlays.length;
+  $('replay-btn').disabled = !sim.flips.length && !sim.source && !lastRun;
   renderHierarchy();
   renderPlots();
   renderStats();
@@ -209,15 +330,20 @@ function render() {
 
 // Flag unapplied prior edits instead of resetting automatically, so a stray edit never wipes the run
 function checkPriorChanged() {
+  if (!sim) return; // examples load presets before the first reset
   const now = readPriorSettings();
   $('prior-note').hidden = Object.keys(now).every(k => now[k] === sim.settings[k]);
+  $('preset').value = presetKey(now);
 }
 
 document.querySelectorAll('[data-prior]').forEach(el => el.addEventListener('input', checkPriorChanged));
 $('reset-btn').addEventListener('click', reset);
+$('replay-btn').addEventListener('click', replay);
 $('run-btn').addEventListener('click', run);
-document.querySelectorAll('input[name=scale]').forEach(el => el.addEventListener('change', renderPlots));
+document.querySelectorAll('input[name=scale], input[name=band]').forEach(el => el.addEventListener('change', renderPlots));
 $('plot-all').addEventListener('change', renderPlots);
+$('preset').addEventListener('change', e => applyPreset(e.target.value));
+$('clear-overlays').addEventListener('click', () => { overlays = []; render(); });
 
 // Slider for quick choices, text box for exact values; each keeps the other in sync
 $('true-prob-slider').addEventListener('input', e => { $('true-prob').value = e.target.value; });
@@ -232,6 +358,34 @@ document.querySelectorAll('.tabs button').forEach(btn => btn.addEventListener('c
   // Plotly cannot size plots while hidden; resize once they are visible again
   if (btn.dataset.tab === 'simulation') ['weights-plot', 'stats-plot', 'flips-plot'].forEach(id => Plotly.Plots.resize(id));
 }));
+
+// Each example: a list of actions. preset = load and reset; run = [true p, flips] (scripted, so not
+// bound by the per-run cap); replay = load preset and replay the same flips
+const EXAMPLES = {
+  lucky: [{ preset: 'composed' }, { run: [1, 25] }],
+  three: [{ preset: 'jeffreys' }, { run: [1, 20] }, { replay: 'informative' }, { replay: 'composed' }],
+  recover: [{ preset: 'jeffreys' }, { run: [1, 20] }, { run: [0.5, 200] }, { replay: 'composed' }],
+  nearly: [{ preset: 'informative' }, { run: [0.49, 200000] }, { replay: 'composed' }],
+};
+
+function runExample(key) {
+  // Start clean so the plot shows only this example's runs
+  overlays = []; overlayCount = 0; lastRun = null; sim = null;
+  let p = 0.5;
+  for (const a of EXAMPLES[key]) {
+    if (a.preset) { applyPreset(a.preset); reset(); }
+    if (a.replay) { applyPreset(a.replay); replay(); }
+    if (a.run) {
+      [p] = a.run;
+      for (let i = 0; i < a.run[1] && step(Math.random() < p ? 1 : 0, p); i++);
+    }
+  }
+  // Leave the controls matching the last run, so Run Steps carries on sensibly
+  $('true-prob').value = p; $('true-prob-slider').value = p;
+  document.querySelector('.tabs button[data-tab=simulation]').click();
+  render();
+}
+document.querySelectorAll('[data-example]').forEach(b => b.addEventListener('click', () => runExample(b.dataset.example)));
 
 reset();
 
