@@ -28,8 +28,66 @@ function betaln(a, b) {
   return lgamma(a) + lgamma(b) - lgamma(a + b);
 }
 
+// Regularised incomplete beta I_x(a, b), i.e. the Beta(a, b) CDF: continued fraction (modified
+// Lentz), applied on the side of the mean where it converges fast (Numerical Recipes, 6.4).
+function betaCF(a, b, x) {
+  const TINY = 1e-300;
+  let c = 1, d = 1 - (a + b) * x / (a + 1);
+  if (Math.abs(d) < TINY) d = TINY;
+  d = 1 / d;
+  let h = d;
+  // Iterations grow like sqrt(min(a, b)); 1e5 covers Beta(1e6, 1e6) plus long runs
+  for (let m = 1; m <= 100000; m++) {
+    const m2 = 2 * m;
+    let aa = m * (b - m) * x / ((a - 1 + m2) * (a + m2));
+    d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+    c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+    d = 1 / d; h *= d * c;
+    aa = -(a + m) * (a + b + m) * x / ((a + m2) * (a + 1 + m2));
+    d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY;
+    c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY;
+    d = 1 / d;
+    const del = d * c;
+    h *= del;
+    if (Math.abs(del - 1) < 1e-15) break;
+  }
+  return h;
+}
+
+function betaInc(x, a, b) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const front = Math.exp(a * Math.log(x) + b * Math.log1p(-x) - betaln(a, b));
+  return x < (a + 1) / (a + b + 2)
+    ? front * betaCF(a, b, x) / a
+    : 1 - front * betaCF(b, a, 1 - x) / b;
+}
+
+// Posterior quantiles of the whole hierarchy. Flattened to leaves with overall weights, the CDF is
+//   F(x) = sum_delta w * [x >= p0]  +  sum_beta w * I_x(a, b),
+// monotone with jumps at the point masses, so bisection finds the smallest x with F(x) >= q. At a
+// jump the quantile is the point mass itself: e.g. while w_fair > 0.9 the 10-90% interval is [0.5, 0.5].
+function mixtureCdf(leaves, x) {
+  let F = 0;
+  for (const l of leaves) {
+    if (!l.w) continue;
+    F += l.w * ('p' in l ? (x >= l.p ? 1 : 0) : betaInc(x, l.a, l.b));
+  }
+  return F;
+}
+
+function mixtureQuantile(leaves, q) {
+  let lo = 0, hi = 1;
+  for (let i = 0; i < 40; i++) { // 2^-40 ~ 1e-12, far below plotting resolution
+    const mid = 0.5 * (lo + hi);
+    if (mixtureCdf(leaves, mid) >= q) hi = mid; else lo = mid;
+  }
+  return hi;
+}
+
 // Each prior exposes: isZero (ruled out), lognorm (log marginal likelihood of all evidence so
-// far), update(ones, zeros) and stats() -> [mean, variance].
+// far), update(ones, zeros), stats() -> [mean, variance] and leaves(w) -> its point masses and
+// Beta distributions with overall weights (fixed order; w = 0 once ruled out).
 
 class BetaPrior {
   constructor(alpha, beta) {
@@ -52,6 +110,8 @@ class BetaPrior {
     const mean = this.alpha / s;
     return [mean, (mean * this.beta / s) / (s + 1)];
   }
+
+  leaves(w = 1) { return [{ w, a: this.alpha, b: this.beta }]; }
 }
 
 class DeltaPrior {
@@ -79,6 +139,8 @@ class DeltaPrior {
   stats() {
     return [this.p0, 0];
   }
+
+  leaves(w = 1) { return [{ w, p: this.p0 }]; }
 }
 
 class CompoundPrior {
@@ -139,6 +201,10 @@ class CompoundPrior {
       v += w * vi;
     });
     return [m, v + (m2 - m * m)];
+  }
+
+  leaves(w = 1) {
+    return this.priors.flatMap((p, i) => p.leaves(this.dead[i] ? 0 : w * Math.exp(this.logw[i])));
   }
 }
 
