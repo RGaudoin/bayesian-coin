@@ -13,7 +13,7 @@ The app also runs in the browser with nothing to install: **[try it live](https:
 - editing a prior setting shows a note that the next Run or Replay will use it; the hierarchy diagram always shows the model that is running
 - at most 100,000 steps per run (runs accumulate, so longer histories are fine)
 - long histories are thinned for plotting: every step up to 2,000, then about 5,000 points per line (ruled-out hypotheses and changes of the true p are always kept); tick "Plot every step" for full detail, which takes tens of seconds for a 200,000-step history
-- zooming or panning one plot moves the other two, and the probability plots refit their y axis to the visible steps; double-click resets
+- zooming or panning one plot moves the other two, and the probability plots refit their y axis to the visible steps; double-click or autoscale shows the whole run with y fitted to the data; display toggles keep the current view
 
 To run it locally: `python -m http.server` in the repo root, then open http://localhost:8000/docs/.
 
