@@ -35,12 +35,11 @@
     width: 100%; padding: 10px; margin: 6px 0 16px; border: none; border-radius: 5px;
     color: #fff; font-size: 1rem; cursor: pointer;
   }
-  #reset-btn { background: var(--branch); }
   #run-btn { background: var(--run); }
   #replay-btn { background: var(--root); }
   .btn.example { width: auto; padding: 8px 16px; background: var(--root); }
   #run-btn:disabled, .btn:disabled { background: var(--line); cursor: not-allowed; }
-  #reset-all-btn { background: var(--muted); }
+  #clear-btn { background: var(--muted); }
   /* Paired fields (weights, Beta parameters): small labels above each box */
   .pair label { font-size: 12px; }
   label.check { margin: 0 0 10px; }
@@ -139,15 +138,8 @@
       <div><label for="beta-beta">β</label>
         <input type="text" id="beta-beta" value="0.5" inputmode="decimal" data-prior></div>
     </div>
-    <div class="actions">
-      <button class="btn" id="reset-btn">Reset</button>
-      <span>New run with the prior above; the previous run stays as a dotted line</span>
-      <button class="btn" id="replay-btn">Replay flips</button>
-      <span>The last flips again, under the prior above: compares priors on the same evidence</span>
-      <button class="btn" id="reset-all-btn">Reset all</button>
-      <span>New run and remove the dotted lines</span>
-    </div>
-    <p class="note" id="prior-note" hidden>Prior changed: press Reset or Replay flips to apply.</p>
+    <p class="note" id="prior-note" hidden>Prior changed: Run starts a new run with it, Replay re-runs the
+      current run's flips with it.</p>
 
     <hr>
     <h3>Simulation Controls</h3>
@@ -159,7 +151,15 @@
     </div>
     <label for="n-steps" style="margin-top:12px">Number of steps:</label>
     <input type="text" id="n-steps" value="100" inputmode="numeric">
-    <button class="btn" id="run-btn">Run Steps</button>
+    <!-- Run and Replay both use whatever prior is set above; there is no separate Reset step -->
+    <div class="actions">
+      <button class="btn" id="run-btn">Run steps</button>
+      <span>Continues the current run; after a prior change, starts a new one (the old one stays as a dotted line)</span>
+      <button class="btn" id="replay-btn">Replay flips</button>
+      <span>All flips of the current run again, from the first, under the prior set above</span>
+      <button class="btn" id="clear-btn">Clear</button>
+      <span>Remove the dotted lines and start over</span>
+    </div>
     <p class="error" id="run-error" hidden></p>
 
     <hr>
@@ -188,34 +188,32 @@
   probability strictly between 0 and 1 are random, so yours will differ from the description; where several
   priors are compared they see exactly the same flips (via Replay).</p>
 
-  <h3>1. A lucky fair coin, or a two-headed one?</h3>
-  <p>The composed prior: fair coin 10⁶, always heads and always tails 1 each, unknown bias 0.001. Twenty-five
-  heads in a row. Each head halves the fair coin's weight relative to the two-headed coin, and since
+  <h3>1. A lucky fair coin, or a two-headed one? Thirty heads under three priors</h3>
+  <p>The composed prior (fair coin 10⁶, always heads and always tails 1 each, unknown bias 0.001) is the solid
+  line; the dotted lines are Jeffreys only and the informative Beta(1000, 1000) on the same flips. Under the
+  composed prior each head halves the fair coin's weight relative to the two-headed coin, and since
   2²⁰ ≈ 10⁶ the two are level at about flip 20: up to there “just lucky” is the better explanation, beyond it
-  “two-headed” takes over. The unknown-bias Beta never gets a look in.</p>
-  <button class="btn example" data-example="lucky">25 heads</button>
+  “two-headed” takes over, and by flip 24 the 10–90% interval is [1, 1]. The unknown-bias Beta never gets a
+  look in. Jeffreys is nearly sure of heads after a couple of flips (mean 0.98 after 30); the informative
+  Beta hardly moves (0.507).</p>
+  <button class="btn example" data-example="three">30 heads, three priors</button>
 
-  <h3>2. The same 20 heads under three priors</h3>
-  <p>Jeffreys only, then the informative Beta(1000, 1000), then the composed prior. Jeffreys is nearly sure
-  of heads after a couple of flips (mean 0.98 after 20); the informative Beta hardly moves (0.505); the
-  composed prior stays near 0.5 for about 15 flips, then doubt sets in quickly.</p>
-  <button class="btn example" data-example="three">20 heads, three priors</button>
-
-  <h3>3. Twenty heads, then a fair coin</h3>
-  <p>The story from the Background tab: 20 heads, then 200 ordinary flips. Under the composed prior the
+  <h3>2. Twenty heads, then a fair coin</h3>
+  <p>The story from the Background tab: 20 heads, then 50 ordinary flips. Under the composed prior the
   first tail rules out the two-headed coin and “fair” is back in charge, mean 0.5. The dotted line is
   Jeffreys only on the same flips: the early run of heads still pulls its mean up, on average to about
-  0.55 (some 120 heads expected in 220 flips), though the 200 random flips shift that by a few hundredths
-  either way. The “oddly biased” belief nobody actually holds about a coin found on the road.</p>
-  <button class="btn example" data-example="recover">20 heads, then 200 fair flips</button>
+  0.64 (some 45 heads expected in 70 flips), give or take about 0.05 from the random flips. The “oddly
+  biased” belief nobody actually holds about a coin found on the road.</p>
+  <button class="btn example" data-example="recover">20 heads, then 50 fair flips</button>
 
-  <h3>4. A nearly fair coin: p = 0.49</h3>
+  <h3>3. A nearly fair coin: p = 0.49</h3>
   <p>200,000 flips (takes a few seconds). The composed prior insists on “exactly fair” for a long time:
   the data have to overcome its 10⁹ : 1 preference for the fair coin over the unknown bias, at about
   0.0002 nats per flip. Typically somewhere between 100,000 and 200,000 flips the unknown-bias Beta
-  takes over: watch the weights plot. The mean only moves by 0.01, so zoom into the statistics plot to see it. The
+  takes over: watch the weights plot; the mean only moves by 0.01. The
   dotted line is the informative Beta(1000, 1000) on the same flips: it can learn, and reaches 0.49 within a
-  few thousand flips.</p>
+  few thousand flips. The plots open at flip 1,000 onwards so the small difference is visible; double-click
+  a plot for the whole run.</p>
   <button class="btn example" data-example="nearly">p = 0.49, 200,000 flips</button>
 </section>
 
@@ -386,7 +384,7 @@
 
 <!-- Version tag: bump on every change to either script. Browsers (and GitHub Pages' 10-minute cache)
      can otherwise pair a new app.js with an old bayesian.js, which breaks the page. -->
-<script src="bayesian.js?v=2026-12-06"></script>
-<script src="app.js?v=2026-12-06"></script>
+<script src="bayesian.js?v=2026-12-06c"></script>
+<script src="app.js?v=2026-12-06c"></script>
 </body>
 </html>
