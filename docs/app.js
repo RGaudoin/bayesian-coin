@@ -32,8 +32,9 @@ const FIELDS = { p0: 'p-0', p1: 'p-1', pFair: 'p-fair', pUnknown: 'p-noninf', al
 const MAX_OVERLAYS = 5;
 const OVERLAY_COLOURS = ['#7f8c8d', '#2c3e50', '#16a085', '#c0392b', '#2980b9'];
 let overlays = [], overlayCount = 0;
-// Flips of the most recent run that had any, so Replay still works right after a Reset
+// Flips of the most recent run that had any, so Replay still works right after Clear
 let lastRun = null;
+let fullRange = [0, 1]; // step range of the whole run, set on each render; double-click returns here
 
 function readPriorSettings() {
   const s = { combine: $('combine').checked };
@@ -71,7 +72,8 @@ function record(s) {
 function archiveRun() {
   if (!sim || !sim.coin || !sim.flips.length) return;
   lastRun = runFlips();
-  overlays.push({ label: `${sim.label} · ${sim.flips.length.toLocaleString()} flips`, mean: sim.mean,
+  const n = sim.flips.length;
+  overlays.push({ label: `${sim.label} · ${n.toLocaleString()} flip${n === 1 ? '' : 's'}`, mean: sim.mean,
                   colour: OVERLAY_COLOURS[overlayCount++ % OVERLAY_COLOURS.length] });
   if (overlays.length > MAX_OVERLAYS) overlays.shift();
 }
@@ -93,7 +95,7 @@ function reset() {
   } catch (e) {
     s.coin = null;
     s.names = [];
-    s.error = `${e.message}. Fix the prior and reset.`;
+    s.error = `${e.message}. Fix the prior and run again.`;
   }
   sim = s;
   $('prior-note').hidden = true;
@@ -105,8 +107,9 @@ function readTrueP() {
   return Number.isFinite(p) ? Math.min(1, Math.max(0, p)) : null;
 }
 
+// Run uses whatever prior is set: same settings continue the run, changed ones start a new run
+// (the old one becomes a dotted line), so no separate Reset step is needed
 function run() {
-  if (!sim.coin || sim.error) return;
   const n = Number($('n-steps').value);
   const p = readTrueP();
   const err = $('run-error');
@@ -114,6 +117,8 @@ function run() {
   if (n > MAX_STEPS_PER_RUN) { err.textContent = `At most ${MAX_STEPS_PER_RUN.toLocaleString()} steps per run.`; err.hidden = false; return; }
   if (p === null) { err.textContent = 'True probability must be a number between 0 and 1.'; err.hidden = false; return; }
   err.hidden = true;
+  if (priorChanged()) reset();
+  if (!sim.coin || sim.error) return;
 
   for (let i = 0; i < n; i++) {
     // p = 0 never gives heads, p = 1 always does
@@ -128,7 +133,7 @@ function step(heads, p) {
   if (sim.coin.isZero) {
     // Only possible when all prior mass sits on hypotheses the data can rule out
     sim.error = `Flip ${sim.flips.length + 1} (${heads ? 'heads' : 'tails'}) contradicts the prior: `
-              + 'every hypothesis is ruled out. Reset to continue.';
+              + 'every hypothesis is ruled out. Change the prior and run again, or Clear.';
     return false;
   }
   sim.flips.push(heads);
@@ -224,12 +229,12 @@ function renderPlots() {
   const { idx, k } = plotSteps(alive);
   // Shared step axis covers the current run and any longer overlay
   const last = Math.max(1, sim.logw.length - 1, ...overlays.map(o => o.mean.length - 1));
-  // Fixed range: markers would otherwise make Plotly pad the axis past step 0
-  LAYOUT.xaxis = {
-    title: { text: 'Step (flips seen; 0 = prior)'
-                   + (k > 1 ? ` · 1 in ${k} steps shown beyond ${THIN_HEAD.toLocaleString()}` : '') },
-    range: [0, last],
-  };
+  // Fixed range: markers would otherwise make Plotly pad the axis past step 0. A fresh axis object per
+  // plot: Plotly writes zooms into the layout it is given, which would overwrite the shared full range.
+  fullRange = [0, last];
+  const xTitle = 'Step (flips seen; 0 = prior)'
+               + (k > 1 ? ` · 1 in ${k} steps shown beyond ${THIN_HEAD.toLocaleString()}` : '');
+  const xaxis = () => ({ title: { text: xTitle }, range: fullRange.slice() });
 
   const weightTraces = sim.names.map((name, j) => ({
     x: idx,
@@ -241,7 +246,7 @@ function renderPlots() {
     marker: { size: idx.map(s => (alive[j][s] && alive[j][s + 1] === false ? 8 : 0)) },
   }));
   Plotly.react('weights-plot', weightTraces, {
-    ...LAYOUT, title: { text: 'Hypothesis Weights Over Time' },
+    ...LAYOUT, xaxis: xaxis(), title: { text: 'Hypothesis Weights Over Time' },
     yaxis: { title: { text: useLog ? 'Log-weight' : 'Probability' } },
   }, CONFIG);
 
@@ -275,7 +280,7 @@ function renderPlots() {
       fillcolor: 'rgba(155, 89, 182, 0.2)', line: { color: 'rgba(255,255,255,0)' }, name: useInterval ? '10–90% interval' : 'Mean ± 1 sd',
       hoverinfo: 'skip' },
     trueTrace(),
-  ], { ...LAYOUT, title: { text: 'Posterior Statistics' }, height: 300 + extra, legend: statsLegend,
+  ], { ...LAYOUT, xaxis: xaxis(), title: { text: 'Posterior Statistics' }, height: 300 + extra, legend: statsLegend,
        margin: { ...LAYOUT.margin, b: LAYOUT.margin.b + extra },
        yaxis: { title: { text: 'Probability' }, range: [0, 1] } }, CONFIG);
   $('stats-plot').style.height = `${300 + extra}px`;
@@ -284,7 +289,7 @@ function renderPlots() {
   Plotly.react('flips-plot', [
     { x: flipIdx, y: flipIdx.map(s => cumMean[s - 1]), mode: 'lines', name: 'Cumulative Mean', line: { color: '#1abc9c', width: 2 } },
     trueTrace(),
-  ], { ...LAYOUT, title: { text: 'Observed Flips (Cumulative Mean)' },
+  ], { ...LAYOUT, xaxis: xaxis(), title: { text: 'Observed Flips (Cumulative Mean)' },
        yaxis: { title: { text: 'Proportion Heads' }, range: [0, 1] } }, CONFIG);
 }
 
@@ -320,30 +325,35 @@ function renderStats() {
 }
 
 function render() {
-  $('run-btn').disabled = !sim.coin || !!sim.error;
+  // Blocked only while the shown error stands: a changed prior lets Run start afresh
+  $('run-btn').disabled = (!sim.coin || !!sim.error) && !priorChanged();
   $('replay-btn').disabled = !sim.flips.length && !sim.source && !lastRun;
   renderHierarchy();
   renderPlots();
   renderStats();
 }
 
-// Flag unapplied prior edits instead of resetting automatically, so a stray edit never wipes the run
-function checkPriorChanged() {
-  if (!sim) return; // examples load presets before the first reset
+function priorChanged() {
   const now = readPriorSettings();
-  $('prior-note').hidden = Object.keys(now).every(k => now[k] === sim.settings[k]);
-  $('preset').value = presetKey(now);
+  return !Object.keys(now).every(k => now[k] === sim.settings[k]);
+}
+
+// Edits take effect on the next Run or Replay; the note says so, so nothing changes behind the user's back
+function checkPriorChanged() {
+  if (!sim) return; // examples load presets before the first run exists
+  $('prior-note').hidden = !priorChanged();
+  $('preset').value = presetKey(readPriorSettings());
+  $('run-btn').disabled = (!sim.coin || !!sim.error) && !priorChanged();
 }
 
 document.querySelectorAll('[data-prior]').forEach(el => el.addEventListener('input', checkPriorChanged));
-$('reset-btn').addEventListener('click', reset);
 $('replay-btn').addEventListener('click', replay);
 $('run-btn').addEventListener('click', run);
 document.querySelectorAll('input[name=scale], input[name=band]').forEach(el => el.addEventListener('change', renderPlots));
 $('plot-all').addEventListener('change', renderPlots);
 $('preset').addEventListener('change', e => applyPreset(e.target.value));
-// Reset all: fresh start without dotted lines; the discarded run's flips stay available to Replay
-$('reset-all-btn').addEventListener('click', () => {
+// Clear: fresh start without dotted lines; the discarded run's flips stay available to Replay
+$('clear-btn').addEventListener('click', () => {
   if (sim && sim.coin && sim.flips.length) lastRun = runFlips();
   overlays = []; overlayCount = 0; sim = null;
   reset();
@@ -364,12 +374,12 @@ document.querySelectorAll('.tabs button').forEach(btn => btn.addEventListener('c
 }));
 
 // Each example: a list of actions. preset = load and reset; run = [true p, flips] (scripted, so not
-// bound by the per-run cap); replay = load preset and replay the same flips
+// bound by the per-run cap); replay = load preset and replay the same flips; viewFrom = open the plots
+// zoomed to that step onwards (y refits), so small late differences are visible
 const EXAMPLES = {
-  lucky: [{ preset: 'composed' }, { run: [1, 25] }],
-  three: [{ preset: 'jeffreys' }, { run: [1, 20] }, { replay: 'informative' }, { replay: 'composed' }],
-  recover: [{ preset: 'jeffreys' }, { run: [1, 20] }, { run: [0.5, 200] }, { replay: 'composed' }],
-  nearly: [{ preset: 'informative' }, { run: [0.49, 200000] }, { replay: 'composed' }],
+  three: [{ preset: 'jeffreys' }, { run: [1, 30] }, { replay: 'informative' }, { replay: 'composed' }],
+  recover: [{ preset: 'jeffreys' }, { run: [1, 20] }, { run: [0.5, 50] }, { replay: 'composed' }],
+  nearly: [{ preset: 'informative' }, { run: [0.49, 200000] }, { replay: 'composed' }, { viewFrom: 1000 }],
 };
 
 function runExample(key) {
@@ -388,22 +398,49 @@ function runExample(key) {
   $('true-prob').value = p; $('true-prob-slider').value = p;
   document.querySelector('.tabs button[data-tab=simulation]').click();
   render();
+  const view = EXAMPLES[key].find(a => a.viewFrom);
+  if (view) zoomAll([view.viewFrom, fullRange[1]]);
 }
 document.querySelectorAll('[data-example]').forEach(b => b.addEventListener('click', () => runExample(b.dataset.example)));
 
 reset();
 
-// Zooming or panning one plot moves the other two to the same steps (they share the step axis)
+// Zooming or panning one plot moves the other two to the same steps (they share the step axis).
+// The probability plots also refit y to the visible steps: Plotly's autoscale uses all the data, so
+// the wild first few flips (cumulative mean 0 or 1) would hide small late differences such as 0.49 vs 0.5.
 const PLOTS = ['weights-plot', 'stats-plot', 'flips-plot'];
+const FIT_Y = ['stats-plot', 'flips-plot'];
 let syncing = false;
+
+function fitY(id, [x0, x1]) {
+  let lo = Infinity, hi = -Infinity;
+  for (const t of $(id).data) {
+    if (!t.x || !t.y) continue;
+    t.x.forEach((x, i) => {
+      const y = t.y[i];
+      if (x >= x0 && x <= x1 && y !== null && Number.isFinite(y)) { lo = Math.min(lo, y); hi = Math.max(hi, y); }
+    });
+  }
+  if (lo > hi) return [0, 1];
+  const pad = Math.max(0.002, 0.1 * (hi - lo)); // a flat line still gets a visible window
+  return [Math.max(0, lo - pad), Math.min(1, hi + pad)];
+}
+
+// source: the plot the user zoomed (keeps a y range they drew); full: double-click, back to 0..1
+function zoomAll(r, source = null, userY = false, full = false) {
+  syncing = true;
+  Promise.all(PLOTS.map(o => {
+    const upd = {};
+    // On double-click the source is reset too: Plotly's own autorange would pad past step 0
+    if (o !== source || full) upd['xaxis.range'] = r;
+    if (FIT_Y.includes(o) && !(o === source && userY)) upd['yaxis.range'] = full ? [0, 1] : fitY(o, r);
+    return Object.keys(upd).length ? Plotly.relayout(o, upd) : null;
+  })).finally(() => { syncing = false; });
+}
+
 PLOTS.forEach(id => $(id).on('plotly_relayout', ev => {
   if (syncing) return;
-  let r;
-  if (ev['xaxis.range[0]'] !== undefined) r = [ev['xaxis.range[0]'], ev['xaxis.range[1]']];
-  else if (ev['xaxis.range']) r = ev['xaxis.range'];
-  else if (ev['xaxis.autorange']) r = LAYOUT.xaxis.range; // double-click: back to the full run
-  else return;
-  syncing = true;
-  Promise.all(PLOTS.filter(o => o !== id).map(o => Plotly.relayout(o, { 'xaxis.range': r })))
-    .finally(() => { syncing = false; });
+  if (ev['xaxis.range[0]'] !== undefined) zoomAll([ev['xaxis.range[0]'], ev['xaxis.range[1]']], id, ev['yaxis.range[0]'] !== undefined);
+  else if (ev['xaxis.range']) zoomAll(ev['xaxis.range'], id, !!ev['yaxis.range']);
+  else if (ev['xaxis.autorange']) zoomAll(fullRange, id, false, true); // double-click: full run
 }));
