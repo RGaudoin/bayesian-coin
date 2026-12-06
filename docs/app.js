@@ -34,7 +34,9 @@ const OVERLAY_COLOURS = ['#7f8c8d', '#2c3e50', '#16a085', '#c0392b', '#2980b9'];
 let overlays = [], overlayCount = 0;
 // Flips of the most recent run that had any, so Replay still works right after Clear
 let lastRun = null;
-let fullRange = [0, 1]; // step range of the whole run, set on each render; double-click returns here
+let fullRange = [0, 1]; // step range of the whole run, set on each render
+// Current zoom: null = initial view (whole run, probabilities 0..1); { x } = those steps, y fitted to them
+let view = null;
 
 function readPriorSettings() {
   const s = { combine: $('combine').checked };
@@ -223,7 +225,8 @@ function intervalAt(s, cumHeads) {
   return q;
 }
 
-function renderPlots() {
+// keepView: display toggles redraw without losing the zoom; new data (Run, Replay, ...) starts afresh
+function renderPlots(keepView = false) {
   const useLog = document.querySelector('input[name=scale]:checked').value === 'log';
   const alive = sim.names.map((_, j) => sim.logw.map(lw => lw[j] !== -Infinity));
   const { idx, k } = plotSteps(alive);
@@ -291,6 +294,7 @@ function renderPlots() {
     trueTrace(),
   ], { ...LAYOUT, xaxis: xaxis(), title: { text: 'Observed Flips (Cumulative Mean)' },
        yaxis: { title: { text: 'Proportion Heads' }, range: [0, 1] } }, CONFIG);
+  if (keepView && view) zoomAll(view.x); else view = null;
 }
 
 function renderStats() {
@@ -349,8 +353,8 @@ function checkPriorChanged() {
 document.querySelectorAll('[data-prior]').forEach(el => el.addEventListener('input', checkPriorChanged));
 $('replay-btn').addEventListener('click', replay);
 $('run-btn').addEventListener('click', run);
-document.querySelectorAll('input[name=scale], input[name=band]').forEach(el => el.addEventListener('change', renderPlots));
-$('plot-all').addEventListener('change', renderPlots);
+document.querySelectorAll('input[name=scale], input[name=band]').forEach(el => el.addEventListener('change', () => renderPlots(true)));
+$('plot-all').addEventListener('change', () => renderPlots(true));
 $('preset').addEventListener('change', e => applyPreset(e.target.value));
 // Clear: fresh start without dotted lines; the discarded run's flips stay available to Replay
 $('clear-btn').addEventListener('click', () => {
@@ -426,14 +430,14 @@ function fitY(id, [x0, x1]) {
   return [Math.max(0, lo - pad), Math.min(1, hi + pad)];
 }
 
-// source: the plot the user zoomed (keeps a y range they drew); full: double-click, back to 0..1
-function zoomAll(r, source = null, userY = false, full = false) {
+// source: the plot the user zoomed (keeps a y range they drew); without a source all plots are set
+function zoomAll(r, source = null, userY = false) {
+  view = { x: r.slice() };
   syncing = true;
   Promise.all(PLOTS.map(o => {
     const upd = {};
-    // On double-click the source is reset too: Plotly's own autorange would pad past step 0
-    if (o !== source || full) upd['xaxis.range'] = r;
-    if (FIT_Y.includes(o) && !(o === source && userY)) upd['yaxis.range'] = full ? [0, 1] : fitY(o, r);
+    if (o !== source) upd['xaxis.range'] = r;
+    if (FIT_Y.includes(o) && !(o === source && userY)) upd['yaxis.range'] = fitY(o, r);
     return Object.keys(upd).length ? Plotly.relayout(o, upd) : null;
   })).finally(() => { syncing = false; });
 }
@@ -442,5 +446,7 @@ PLOTS.forEach(id => $(id).on('plotly_relayout', ev => {
   if (syncing) return;
   if (ev['xaxis.range[0]'] !== undefined) zoomAll([ev['xaxis.range[0]'], ev['xaxis.range[1]']], id, ev['yaxis.range[0]'] !== undefined);
   else if (ev['xaxis.range']) zoomAll(ev['xaxis.range'], id, !!ev['yaxis.range']);
-  else if (ev['xaxis.autorange']) zoomAll(fullRange, id, false, true); // double-click: full run
+  // Autoscale button or double-click: whole run, y fitted to the data (as Plotly's autoscale would,
+  // but without padding the x axis past step 0)
+  else if (ev['xaxis.autorange']) zoomAll(fullRange);
 }));
