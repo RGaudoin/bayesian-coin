@@ -321,7 +321,6 @@ function renderStats() {
 
 function render() {
   $('run-btn').disabled = !sim.coin || !!sim.error;
-  $('clear-overlays').disabled = !overlays.length;
   $('replay-btn').disabled = !sim.flips.length && !sim.source && !lastRun;
   renderHierarchy();
   renderPlots();
@@ -343,7 +342,12 @@ $('run-btn').addEventListener('click', run);
 document.querySelectorAll('input[name=scale], input[name=band]').forEach(el => el.addEventListener('change', renderPlots));
 $('plot-all').addEventListener('change', renderPlots);
 $('preset').addEventListener('change', e => applyPreset(e.target.value));
-$('clear-overlays').addEventListener('click', () => { overlays = []; render(); });
+// Reset all: fresh start without dotted lines; the discarded run's flips stay available to Replay
+$('reset-all-btn').addEventListener('click', () => {
+  if (sim && sim.coin && sim.flips.length) lastRun = runFlips();
+  overlays = []; overlayCount = 0; sim = null;
+  reset();
+});
 
 // Slider for quick choices, text box for exact values; each keeps the other in sync
 $('true-prob-slider').addEventListener('input', e => { $('true-prob').value = e.target.value; });
