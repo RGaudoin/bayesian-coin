@@ -6,14 +6,14 @@ The app also runs in the browser with nothing to install: **[try it live](https:
 
 - extra **Examples** and **Background** tabs: one-click scripted runs (e.g. 20 heads under three priors) and the story behind the project
 - presets: the composed prior, Jeffreys only, and an informative Beta(1000, 1000)
-- Reset keeps earlier runs as dotted mean lines in the statistics plot (up to 5); **Replay flips** re-runs the same flips under the current prior settings, so priors can be compared on identical evidence; **Reset all** starts afresh without the dotted lines
+- no Reset step: **Run steps** and **Replay flips** both use whatever prior is set. Run continues the current run, or after a prior change starts a new one; Replay re-runs all of the current run's flips, from the first, under the prior now set, so priors can be compared on identical evidence. Earlier runs stay as dotted mean lines in the statistics plot (up to 5) until **Clear**
 - uncertainty band: 10–90% posterior interval (default) or mean ± 1 sd; the interval is asymmetric and can jump at point masses (see the Theory tab)
 - one weights display toggle (log-weights or probabilities)
 - the plots start at step 0, the prior itself; a dot marks the last point of each hypothesis before it is ruled out
-- editing a prior setting shows a reminder to press Reset; the hierarchy diagram always shows the model that is running
+- editing a prior setting shows a note that the next Run or Replay will use it; the hierarchy diagram always shows the model that is running
 - at most 100,000 steps per run (runs accumulate, so longer histories are fine)
 - long histories are thinned for plotting: every step up to 2,000, then about 5,000 points per line (ruled-out hypotheses and changes of the true p are always kept); tick "Plot every step" for full detail, which takes tens of seconds for a 200,000-step history
-- zooming or panning one plot moves the other two; double-click resets
+- zooming or panning one plot moves the other two, and the probability plots refit their y axis to the visible steps; double-click resets
 
 To run it locally: `python -m http.server` in the repo root, then open http://localhost:8000/docs/.
 
